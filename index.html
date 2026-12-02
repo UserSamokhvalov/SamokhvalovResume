@@ -53,6 +53,10 @@ header.nav{position:sticky;top:0;z-index:10;background:rgba(207,216,227,.96);bac
 .about.exp{margin-top:0}
 .about.exp ul{display:block;columns:2;column-gap:44px}
 .about.exp li{break-inside:avoid;margin-bottom:14px}
+/* бегущая обводка по контуру при прокрутке */
+.about.exp,.skill-group{position:relative}
+.trace-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.trace-svg rect{fill:none;stroke:#2f5d8a;stroke-width:3;stroke-linecap:round;filter:drop-shadow(0 0 4px rgba(47,93,138,.55))}
 /* 2. цифры */
 .dark{background:var(--dark);color:var(--ink)}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:24px}
@@ -416,6 +420,46 @@ const io = new IntersectionObserver(es => es.forEach(e => {
   if (e.isIntersecting){ run(e.target); io.unobserve(e.target); }
 }), {threshold:.6});
 document.querySelectorAll(".count").forEach(el => io.observe(el));
+
+/* обводка по контуру: прогресс привязан к прокрутке (вниз — рисуется, вверх — стирается) */
+(function(){
+  const NS = "http://www.w3.org/2000/svg";
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function tracer(el){
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "trace-svg"); svg.setAttribute("aria-hidden", "true");
+    const r = document.createElementNS(NS, "rect");
+    r.setAttribute("pathLength", "1"); r.setAttribute("stroke-dasharray", "1 1"); r.setAttribute("stroke-dashoffset", "1");
+    svg.appendChild(r); el.appendChild(svg);
+    const fit = () => {
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 18;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      r.setAttribute("x", 1.5); r.setAttribute("y", 1.5);
+      r.setAttribute("width", Math.max(w - 3, 0)); r.setAttribute("height", Math.max(h - 3, 0));
+      r.setAttribute("rx", Math.max(rad - 1.5, 0));
+    };
+    new ResizeObserver(fit).observe(el); fit();
+    return r;
+  }
+  const items = [...document.querySelectorAll(".about.exp, .skill-group")].map(el => ({el, r: tracer(el)}));
+  let queued = false;
+  function update(){
+    queued = false;
+    const vh = innerHeight;
+    items.forEach(({el, r}) => {
+      const b = el.getBoundingClientRect();
+      const span = Math.min(b.height, vh * 0.6) + vh * 0.15;          // длина «пробега» обводки в пикселях прокрутки
+      const p = reduceMotion ? 1 : Math.min(1, Math.max(0, (vh * 0.92 - b.top) / span));
+      r.setAttribute("stroke-dashoffset", (1 - p).toFixed(4));
+      r.style.opacity = p < 0.005 ? 0 : 1;
+    });
+  }
+  const queue = () => { if (!queued){ queued = true; requestAnimationFrame(update); } };
+  addEventListener("scroll", queue, {passive: true});
+  addEventListener("resize", queue);
+  update();
+})();
 </script>
 </body>
 </html>
