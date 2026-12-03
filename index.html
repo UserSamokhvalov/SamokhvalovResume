@@ -474,17 +474,32 @@ document.querySelectorAll(".count").forEach(el => io.observe(el));
 
   const items = [...document.querySelectorAll(".about.exp, .skill-group")].map(el => ({el, rects: tracer(el), cur: reduceMotion ? 1 : 0}));
   let running = false, last = 0;
-  function targetOf(el){
-    const vh = innerHeight, b = el.getBoundingClientRect();
+  // порядок появления плашек навыков: слева направо, затем следующий ряд.
+  // Правая плашка ряда стартует позже левой (задержка в пикселях прокрутки), но раньше, чем начнётся следующий ряд.
+  const skillItems = items.filter(it => it.el.classList.contains("skill-group"));
+  const COL_DELAY = 0.5;                                           // доля расстояния до следующего ряда
+  function delayOf(it){
+    if (!skillItems.includes(it)) return 0;
+    const rects = skillItems.map(s => s.el.getBoundingClientRect());
+    const me = it.el.getBoundingClientRect();
+    const minLeft = Math.min(...rects.map(r => r.left));
+    const col = me.left - minLeft > 20 ? 1 : 0;
+    if (!col) return 0;
+    const below = rects.map(r => r.top).filter(t => t > me.top + 20);
+    const rowGap = below.length ? Math.min(...below) - me.top : me.height;
+    return COL_DELAY * rowGap;
+  }
+  function targetOf(it){
+    const vh = innerHeight, b = it.el.getBoundingClientRect();
     const span = (Math.min(b.height, vh * 0.8) + vh * 0.5) * SPEED;   // чем больше span, тем медленнее рисуется обводка
-    return ease(clamp((vh * 0.92 - b.top) / span));
+    return ease(clamp((vh * 0.92 - b.top - delayOf(it)) / span));
   }
   function frame(now){
     const dt = Math.min(now - last, 64); last = now;
     const k = 1 - Math.exp(-dt / 260);                                 // сглаживание: «инерция» около 0,26 с
     let moving = false;
     items.forEach(it => {
-      const target = reduceMotion ? 1 : targetOf(it.el);
+      const target = reduceMotion ? 1 : targetOf(it);
       it.cur += (target - it.cur) * k;
       if (Math.abs(target - it.cur) < 0.0008) it.cur = target; else moving = true;
       paint(it.rects, it.cur);
