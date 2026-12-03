@@ -56,7 +56,8 @@ header.nav{position:sticky;top:0;z-index:10;background:rgba(207,216,227,.96);bac
 /* бегущая обводка по контуру при прокрутке */
 .about.exp,.skill-group{position:relative}
 .trace-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-.trace-svg rect{fill:none;stroke:#2f5d8a;stroke-width:3;stroke-linecap:round;filter:drop-shadow(0 0 4px rgba(47,93,138,.55))}
+.trace-svg rect{fill:none;stroke:#2f5d8a;stroke-width:3;stroke-linecap:round;stroke-opacity:.3}
+.trace-svg g{filter:drop-shadow(0 0 4px rgba(47,93,138,.5))}
 /* 2. цифры */
 .dark{background:var(--dark);color:var(--ink)}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:24px}
@@ -425,41 +426,68 @@ document.querySelectorAll(".count").forEach(el => io.observe(el));
 (function(){
   const NS = "http://www.w3.org/2000/svg";
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const K = 12;          // число полупрозрачных слоёв: из них складывается мягкий (размытый) край линии
+  const FH = 0.07;       // длина размытия на «голове» линии (доля периметра)
+  const FT = 0.04;       // длина размытия в начале линии (доля периметра)
+  const SPEED = 1.3;     // длина пробега: больше — обводка рисуется медленнее
+  const clamp = (t, a = 0, b = 1) => Math.min(b, Math.max(a, t));
+  const ease = t => t * t * (3 - 2 * t);
+
   function tracer(el){
     const svg = document.createElementNS(NS, "svg");
     svg.setAttribute("class", "trace-svg"); svg.setAttribute("aria-hidden", "true");
-    const r = document.createElementNS(NS, "rect");
-    r.setAttribute("pathLength", "1"); r.setAttribute("stroke-dasharray", "1 1"); r.setAttribute("stroke-dashoffset", "1");
-    svg.appendChild(r); el.appendChild(svg);
+    const g = document.createElementNS(NS, "g");
+    const rects = [];
+    for (let k = 0; k < K; k++){
+      const r = document.createElementNS(NS, "rect");
+      r.setAttribute("pathLength", "1");
+      r.setAttribute("stroke-dasharray", "0 2");
+      g.appendChild(r); rects.push(r);
+    }
+    svg.appendChild(g); el.appendChild(svg);
     const fit = () => {
       const w = el.offsetWidth, h = el.offsetHeight;
       const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 18;
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      r.setAttribute("x", 1.5); r.setAttribute("y", 1.5);
-      r.setAttribute("width", Math.max(w - 3, 0)); r.setAttribute("height", Math.max(h - 3, 0));
-      r.setAttribute("rx", Math.max(rad - 1.5, 0));
+      rects.forEach(r => {
+        r.setAttribute("x", 1.5); r.setAttribute("y", 1.5);
+        r.setAttribute("width", Math.max(w - 3, 0)); r.setAttribute("height", Math.max(h - 3, 0));
+        r.setAttribute("rx", Math.max(rad - 1.5, 0));
+      });
     };
     new ResizeObserver(fit).observe(el); fit();
-    return r;
+    return rects;
   }
-  const items = [...document.querySelectorAll(".about.exp, .skill-group")].map(el => ({el, r: tracer(el), cur: reduceMotion ? 1 : 0}));
-  const ease = t => t * t * (3 - 2 * t);                       // плавный старт и финиш обводки
+
+  // слой k рисует отрезок [k·dt, p − k·dh]: чем ближе к краю, тем меньше слоёв накладывается — край получается мягким
+  function paint(rects, p){
+    const c = ease(clamp((p - 0.88) / 0.12));      // к концу пути размытие «схлопывается», и контур замыкается без разрыва
+    const dh = FH * (1 - c) / (K - 1), dt = FT * (1 - c) / (K - 1);
+    rects.forEach((r, k) => {
+      const s = k * dt, len = p - k * dh - s;
+      if (p < 0.004 || len <= 0.0005){ r.style.display = "none"; return; }
+      r.style.display = "";
+      r.setAttribute("stroke-dasharray", `${len.toFixed(4)} 2`);
+      r.setAttribute("stroke-dashoffset", (-s).toFixed(4));
+    });
+  }
+
+  const items = [...document.querySelectorAll(".about.exp, .skill-group")].map(el => ({el, rects: tracer(el), cur: reduceMotion ? 1 : 0}));
   let running = false, last = 0;
   function targetOf(el){
     const vh = innerHeight, b = el.getBoundingClientRect();
-    const span = Math.min(b.height, vh * 0.8) + vh * 0.5;      // чем больше span, тем медленнее рисуется обводка
-    return ease(Math.min(1, Math.max(0, (vh * 0.92 - b.top) / span)));
+    const span = (Math.min(b.height, vh * 0.8) + vh * 0.5) * SPEED;   // чем больше span, тем медленнее рисуется обводка
+    return ease(clamp((vh * 0.92 - b.top) / span));
   }
   function frame(now){
     const dt = Math.min(now - last, 64); last = now;
-    const k = 1 - Math.exp(-dt / 260);                          // сглаживание: «инерция» около 0,26 с
+    const k = 1 - Math.exp(-dt / 260);                                 // сглаживание: «инерция» около 0,26 с
     let moving = false;
     items.forEach(it => {
       const target = reduceMotion ? 1 : targetOf(it.el);
       it.cur += (target - it.cur) * k;
       if (Math.abs(target - it.cur) < 0.0008) it.cur = target; else moving = true;
-      it.r.setAttribute("stroke-dashoffset", (1 - it.cur).toFixed(4));
-      it.r.style.opacity = it.cur < 0.005 ? 0 : 1;
+      paint(it.rects, it.cur);
     });
     if (moving) requestAnimationFrame(frame); else running = false;
   }
