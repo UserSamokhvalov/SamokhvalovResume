@@ -485,9 +485,16 @@ document.querySelectorAll(".count").forEach(el => io.observe(el));
     }
     svg.appendChild(g); el.appendChild(svg);
     const fit = () => {
-      const w = el.offsetWidth, h = el.offsetHeight;
-      const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 18;
+      // слой обводки точно по внешним границам плашки (с учётом её рамки), масштабирование отключено
+      const cs = getComputedStyle(el);
+      const box = el.getBoundingClientRect(), w = box.width, h = box.height;   // дробные размеры, без округления
+      const rad = parseFloat(cs.borderTopLeftRadius) || 18;
+      Object.assign(svg.style, {
+        inset: "auto", width: w + "px", height: h + "px",
+        left: -(parseFloat(cs.borderLeftWidth) || 0) + "px", top: -(parseFloat(cs.borderTopWidth) || 0) + "px"
+      });
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.setAttribute("preserveAspectRatio", "none");
       rects.forEach(r => {
         r.setAttribute("x", 1.5); r.setAttribute("y", 1.5);
         r.setAttribute("width", Math.max(w - 3, 0)); r.setAttribute("height", Math.max(h - 3, 0));
